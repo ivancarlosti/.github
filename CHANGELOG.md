@@ -1,3 +1,5 @@
+## [1.1.10](https://github.com/ivancarlosti/.github/compare/v1.1.9...v1.1.10) (2026-11-30)
+
 ## [1.1.9](https://github.com/ivancarlosti/.github/compare/v1.1.8...v1.1.9) (2026-11-30)
 
 
