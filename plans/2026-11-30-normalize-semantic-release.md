@@ -101,6 +101,17 @@ version — for example `safestorage`, `fireconverter`, `sync` and `.container`.
    checkout is the only place it looks. The job links the installed packages into
    `<checkout>/node_modules` and runs the preflight from `process.cwd()`, instead
    of trusting a global install (#6).
+3. A rejected tag push looked like a successful release. `domainsolutions` v8.2.6:
+   `git push --tags` was answered with `remote unpack failed: index-pack failed`
+   for the tag while the release commit landed on `main`; attempt 2 then read the
+   local tag as the last release, printed `There are no relevant changes, so no
+   new version is released` and exited 0. The "read the released version" step used
+   `git describe` (local tags) and dispatched `build.yml` for a tag that only the
+   runner had — `A branch or tag with the name 'v8.2.6' could not be found`. The
+   pipeline now deletes local-only tags before a retry, pushes any tag on `HEAD`
+   that the remote lacks (and fails if it cannot), reads the released version from
+   `git ls-remote` via `semantic-release/newest-tag.sh`, and `build.yml` fetches the
+   tag with retries instead of checking it out blindly (1.1.8).
 
 ### Proof
 
@@ -137,3 +148,13 @@ version — for example `safestorage`, `fireconverter`, `sync` and `.container`.
 - Final audit run with `VERSION_AUDIT_TOKEN` in place: **29/29 repositories in
   sync, 0 warnings, 0 errors**, the three issues opened on the transitional
   merges closed themselves, and the private repositories are covered.
+- `domainsolutions` was left half published by defect 3: `main` carries
+  `chore(release): bump version to 8.2.6 [skip ci]` with no tag and no Release.
+  The tag was created with the shared workflow in manual mode
+  (`🚀 Semantic Release` with `version=8.2.6`), which stamps, tags, publishes and
+  dispatches the build for an already stamped tree.
+- `wordpressiccsupercache` v3.4.3 still cannot be rebuilt by the weekly schedule:
+  the tag predates the `**/*.php` fix, so its tree ships
+  `includes/dropins/object-cache.php` at 3.4.2 and the packaged tree check fails on
+  the tag, correctly. Moving the tag would rewrite a published artifact; the fix is
+  a new release (3.4.4) from `main`, which is already in sync.

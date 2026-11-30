@@ -25,21 +25,46 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 📥 Checkout at release tag
-        if: github.event_name != 'schedule'
+      # Deliberately the branch, not the release tag: this workflow is dispatched
+      # milliseconds after the release job creates the tag, and `actions/checkout`
+      # fails hard when the ref is not served yet ("A branch or tag with the name
+      # 'v8.2.6' could not be found"). The tag is fetched and checked out in the
+      # next step, with retries and an error that says what to do instead.
+      #
+      # Full history brings every tag, so the scheduled path below can detach at
+      # the newest vX.Y.Z commit; commit metadata and the :latest decision then
+      # see that tree.
+      - name: 📥 Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.version }}
           fetch-depth: 0
 
-      # Schedule triggers on the default branch. Full history (same fetch-depth
-      # as above) brings every tag so the next step can detach at the newest
-      # vX.Y.Z commit; commit metadata and the :latest decision then see that tree.
-      - name: 📥 Checkout default branch
-        if: github.event_name == 'schedule'
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - name: 🏷️ Check out the release tag
+        if: github.event_name != 'schedule'
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.version }}"
+          if [ -z "${TAG}" ]; then
+            echo "::error::No version to build — dispatch this workflow with -f version=vX.Y.Z."
+            exit 1
+          fi
+
+          # A tag pushed a moment ago can be missing from the first fetch. Retry
+          # instead of failing a run for a release that is perfectly fine.
+          for ATTEMPT in $(seq 1 12); do
+            if git fetch --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}" 2>/dev/null; then
+              break
+            fi
+            echo "Attempt ${ATTEMPT}/12: ${TAG} is not on the remote yet; retrying in 5s."
+            sleep 5
+          done
+
+          if ! git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
+            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}. A release dispatches this workflow only after its tag is on the remote, so this run is either a manual dispatch for a version that was never tagged, or a release whose tag push was rejected: publish it again (🚀 Semantic Release with version ${TAG#v}) instead of rebuilding a tag that does not exist."
+            exit 1
+          fi
+
+          git -c advice.detachedHead=false checkout --detach "refs/tags/${TAG}"
+          echo "Building ${TAG} at $(git rev-parse --short HEAD)."
 
       - name: 🗓️ Check out newest release on schedule
         id: rebuild

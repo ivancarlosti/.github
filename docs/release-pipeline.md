@@ -29,9 +29,13 @@ and one set of rules.
 3. `@semantic-release/changelog` writes `CHANGELOG.md`.
 4. `@semantic-release/git` commits the stamped files as
    `chore(release): bump version to X.Y.Z [skip ci]`.
-5. `@semantic-release/github` creates the tag and the GitHub Release.
-6. The job dispatches `build.yml` (and `wordpress-deploy.yml` /
-   `yourls-deploy.yml` when the repository has one) with that version.
+5. semantic-release tags that commit (`git tag vX.Y.Z`) and pushes every tag with
+   a single `git push --tags`; the job then verifies the tag on the **remote** and
+   pushes it itself when GitHub rejected that push.
+6. `@semantic-release/github` creates the GitHub Release.
+7. The job dispatches `build.yml` (and `wordpress-deploy.yml` /
+   `yourls-deploy.yml` when the repository has one) with that version — only after
+   the tag is on the remote.
 
 The manual path (`workflow_dispatch` with a `version` input) runs the same
 stamping script, so both paths write the same files in the same way.
@@ -49,6 +53,38 @@ dependency tree into the release job.
 The install step then resolves all six plugins from `process.cwd()` and fails
 before the release starts if any of them is missing, so a broken toolchain costs
 one clear error instead of three identical retries.
+
+## A tag is only a release when the remote has it
+
+semantic-release creates the tag locally and then pushes *every* tag in one
+`git push --tags`. GitHub can reject that push while accepting the release commit
+in the same operation, and it does not always mean the run failed: on
+`domainsolutions` v8.2.6 the server answered `remote unpack failed: index-pack
+failed` for the tag, the commit landed on `main`, and the retry then read the
+local tag back as the last release and printed `There are no relevant changes, so
+no new version is released` — a green release run, no tag, no Release, and a
+`build.yml` dispatch for a ref nobody else could resolve:
+
+```
+📦 Package & Push
+A branch or tag with the name 'v8.2.6' could not be found
+```
+
+Three rules keep that from happening:
+
+- before a retry, tags that point at `HEAD` but are missing from the remote are
+  deleted, so the retry republishes instead of declaring "nothing to do";
+- after semantic-release, every tag on `HEAD` is checked with `git ls-remote` and
+  pushed when the remote does not have it — the run fails if that push fails, so
+  a half published release is visible immediately;
+- the released version is read from the remote (`semantic-release/newest-tag.sh`,
+  i.e. `git ls-remote --tags`), never from `git tag`/`git describe`. The Release is
+  created before the dispatch and a failure there aborts the run.
+
+`build.yml` no longer checks out the tag with `actions/checkout`: the tag is
+fetched after the branch checkout, with 12 retries and a message that says to
+re-run the release instead of rebuilding a tag that does not exist. A build can
+therefore never report a missing tag as a packaging problem.
 
 ## The invariant
 

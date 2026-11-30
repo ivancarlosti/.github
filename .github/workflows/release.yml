@@ -85,6 +85,7 @@ jobs:
             echo "::error::shared release config not found (looked for semantic-release/ and .release-config/semantic-release/)"
             exit 1
           fi
+          echo "SHARED_DIR=${CONFIG_DIR}" >> "$GITHUB_ENV"
           echo "STAMP_SCRIPT=${CONFIG_DIR}/stamp-version.mjs" >> "$GITHUB_ENV"
           echo "RELEASE_CONFIG=${CONFIG_DIR}/config.json" >> "$GITHUB_ENV"
           echo "Shared tooling: ${CONFIG_DIR}"
@@ -146,10 +147,19 @@ jobs:
           # below can tell a real release from "nothing to release": without this
           # every non-release push re-dispatched build.yml (and the deploy
           # workflow) for the previous tag.
+          #
+          # `remote_tag` is the same question asked of the REMOTE. It is what the
+          # release decision uses, because a tag that only exists in this runner
+          # is not a release (see semantic-release/newest-tag.sh).
           git fetch --tags --force
           PRIOR_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-          echo "tag=${PRIOR_TAG}" >> "$GITHUB_OUTPUT"
+          PRIOR_REMOTE_TAG="$(sh "${SHARED_DIR}/newest-tag.sh")"
+          {
+            echo "tag=${PRIOR_TAG}"
+            echo "remote_tag=${PRIOR_REMOTE_TAG}"
+          } >> "$GITHUB_OUTPUT"
           echo "Newest tag reachable from HEAD before this run: ${PRIOR_TAG:-<none>}"
+          echo "Newest tag on the remote before this run: ${PRIOR_REMOTE_TAG:-<none>}"
 
       - name: 🟢 Setup Node.js (manual release)
         if: inputs.version != ''
@@ -308,11 +318,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # GitHub occasionally answers "Internal Server Error" on the
-          # `git push refs/notes/semantic-release` that semantic-release performs
-          # right AFTER pushing the tag and BEFORE publishing the GitHub Release.
-          # A single transient 5xx therefore used to abort the run with the tag
-          # already on the remote: no Release, no build dispatch. Retry first.
+          # GitHub occasionally fails the push that carries a new release to the
+          # repository, either on the `refs/notes/<tag>` update or on the tag
+          # itself ("remote unpack failed: index-pack failed", seen on v8.2.6 of
+          # domainsolutions). Retry first: one rejected push is usually one
+          # attempt away from a complete release.
           set +e
           STATUS=1
           for ATTEMPT in 1 2 3; do
@@ -323,10 +333,45 @@ jobs:
             if [ "${STATUS}" -eq 0 ]; then
               break
             fi
-            echo "::warning::semantic-release failed (attempt ${ATTEMPT}/3). Transient GitHub errors on refs/notes/* are common; retrying."
+
+            # semantic-release creates the tag locally (`git tag vX.Y.Z`) and then
+            # pushes every tag in a single `git push --tags`. A rejected push
+            # therefore leaves the tag in this runner only, and the next attempt
+            # reads it back as the previous release and answers "There are no
+            # relevant changes, so no new version is released" — exit 0, a green
+            # run, and nothing on GitHub. Drop such local-only tags so the retry
+            # really republishes instead of declaring success on a phantom tag.
+            git fetch --tags --force origin >/dev/null 2>&1 || true
+            for LOCAL_TAG in $(git tag --points-at HEAD); do
+              if git ls-remote --exit-code --tags origin "refs/tags/${LOCAL_TAG}" >/dev/null 2>&1; then
+                echo "${LOCAL_TAG} is already on the remote — keeping it."
+              else
+                echo "::warning::${LOCAL_TAG} exists only in this runner; deleting it so the retry republishes instead of reporting 'no relevant changes'."
+                git tag -d "${LOCAL_TAG}"
+              fi
+            done
+
+            echo "::warning::semantic-release failed (attempt ${ATTEMPT}/3). Transient GitHub errors on pushes are common; retrying."
             sleep 15
           done
           set -e
+
+          # A release exists for everybody else only when its tag is on the
+          # REMOTE. Finish that push here, whatever semantic-release reported:
+          # this step is what guarantees that every dispatched build has a tag it
+          # can check out.
+          git fetch --tags --force origin >/dev/null 2>&1 || true
+          for TAG in $(git tag --points-at HEAD); do
+            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "✅ ${TAG} is on the remote."
+              continue
+            fi
+            echo "::warning::${TAG} is not on the remote — pushing it."
+            if ! git push origin "refs/tags/${TAG}"; then
+              echo "::error::${TAG} could not be pushed. The release is half published (tag only in this runner); re-run this workflow for the same version to finish it."
+              exit 1
+            fi
+          done
 
           # Still failing? Then the notes push (or something else after the tag)
           # lost the publish step. When HEAD is exactly tagged the version is
@@ -358,34 +403,49 @@ jobs:
         id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PRIOR_TAG: ${{ steps.baseline.outputs.tag }}
+          PRIOR_REMOTE_TAG: ${{ steps.baseline.outputs.remote_tag }}
+          DEFAULT_BRANCH: ${{ steps.branch.outputs.default_branch }}
         run: |
-          # Fetch tags to ensure the newly created tag is visible locally
-          git fetch --tags
-          # Find the most recent tag reachable from HEAD (the one semantic-release
-          # would have just created)
-          PRIOR_TAG="${{ steps.baseline.outputs.tag }}"
-          NEW_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
-          # A tag that was already there before this run is not a new release:
-          # semantic-release found nothing releasable in the pushed commits.
-          if [ -n "$NEW_TAG" ] && [ "$NEW_TAG" != "$PRIOR_TAG" ]; then
-            # A tag without a GitHub Release is a half published release: a run that
-            # died between the tag push and the publish step (e.g. the transient
-            # 5xx on refs/notes/*). Heal it here so the release page always matches
-            # the tag. On the happy path the release already exists: no-op.
-            if ! gh release view "$NEW_TAG" >/dev/null 2>&1; then
-              echo "::warning::No GitHub Release for ${NEW_TAG} — creating it now."
-              gh release create "$NEW_TAG" --verify-tag --title "$NEW_TAG" --generate-notes ||
-                echo "::warning::could not create the release for ${NEW_TAG}; create it manually."
-            fi
-            VERSION="${NEW_TAG#v}"
-            echo "new_release_version=${VERSION}" >> "$GITHUB_OUTPUT"
-            echo "new_release_published=true" >> "$GITHUB_OUTPUT"
-            echo "Detected release version: ${VERSION} (tag: ${NEW_TAG})"
-          else
+          # Everything here reads the REMOTE. `git describe` would also see a tag
+          # that semantic-release created but could not push, and that is exactly
+          # how build.yml was dispatched for v8.2.6 of domainsolutions — a tag that
+          # only existed in the runner ("A branch or tag with the name 'v8.2.6'
+          # could not be found" in the packaging job).
+          git fetch --tags --force origin >/dev/null 2>&1 || true
+          NEW_TAG="$(sh "${SHARED_DIR}/newest-tag.sh")"
+
+          if [ -z "${NEW_TAG}" ] || [ "${NEW_TAG}" = "${PRIOR_REMOTE_TAG}" ]; then
             echo "new_release_published=false" >> "$GITHUB_OUTPUT"
-            echo "No release was published: the newest tag reachable from HEAD is still ${NEW_TAG:-<none>} (unchanged since ${PRIOR_TAG:-<none>}). Nothing to build."
+            echo "No release was published: the newest tag on the remote is still ${NEW_TAG:-<none>} (unchanged since ${PRIOR_REMOTE_TAG:-<none>}). Nothing to build."
             echo "::notice title=No release::semantic-release found no feat/fix/perf/BREAKING commit since ${PRIOR_TAG:-the previous release}, so build.yml was not dispatched. Run this workflow manually with a version to publish pipeline-only changes."
+            exit 0
           fi
+
+          # A tag that is not on the released branch belongs to another line of
+          # work (for example a tag cut by hand on a maintenance branch). Building
+          # it from this run would publish an artifact for a tree this branch never
+          # released.
+          if ! git merge-base --is-ancestor "refs/tags/${NEW_TAG}" "origin/${DEFAULT_BRANCH}" 2>/dev/null; then
+            echo "new_release_published=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=No release::${NEW_TAG} is not reachable from origin/${DEFAULT_BRANCH}; build.yml was not dispatched."
+            exit 0
+          fi
+
+          # The tag came from `git ls-remote`, so --verify-tag can no longer fail;
+          # any error here is real and must stop the run before the dispatch,
+          # otherwise build.yml is sent after a release that does not exist.
+          if gh release view "${NEW_TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release ${NEW_TAG} already exists."
+          else
+            echo "::warning::No GitHub Release for ${NEW_TAG} — creating it now."
+            gh release create "${NEW_TAG}" --verify-tag --title "${NEW_TAG}" --generate-notes
+          fi
+
+          VERSION="${NEW_TAG#v}"
+          echo "new_release_version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "new_release_published=true" >> "$GITHUB_OUTPUT"
+          echo "Detected release version: ${VERSION} (tag: ${NEW_TAG})"
 
       - name: 🔔 Trigger package build workflow
         if: inputs.version == '' && steps.version.outputs.new_release_published == 'true'
