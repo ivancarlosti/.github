@@ -103,8 +103,14 @@ silently leaving a file behind. Add it to `semantic-release/stamp-version.mjs`
    releases. The job fails with an explicit message on any other name.
 
 Adding a new version marker to the organization means editing
-`semantic-release/stamp-version.mjs` (and `config.json` when the file must be
-committed) **here**, once.
+`semantic-release/stamp-version.mjs` (and the `assets` list in `config.json` when
+the file must be committed) **here**, once.
+
+The `assets` list decides what the release commit contains, and it is a glob
+list, not a directory walk: `*.php` covers the files at the repository root only.
+A marker under `includes/` therefore needs `**/*.php`, otherwise it is stamped on
+disk, left out of the release commit and the tag ships the previous version —
+exactly what the packaged tree check complains about afterwards.
 
 ## Version audit
 

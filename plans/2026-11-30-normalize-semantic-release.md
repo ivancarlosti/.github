@@ -78,11 +78,14 @@ Repositories keep only a caller workflow (triggers + permissions + `uses`).
 
 One pull request per repository, all opened from `chore/normalize-release-pipeline`.
 
-- **23 merged**, including `ivancarlosti/.github` itself.
-- **6 open on purpose:** `wordpressiccllmfiles`, `wordpressiccopenidclient`,
+- **29 of 29 merged**, including `ivancarlosti/.github` itself.
+- The last six — `wordpressiccllmfiles`, `wordpressiccopenidclient`,
   `wordpressiccsupercache`, `wordpressmainwpasemanager`,
-  `yourlsiccopenidclient`, `yourlsiccwebmastersettings`. Merging them runs
-  `wordpress-deploy.yml` / `yourls-deploy.yml`, so they need a maintenance window.
+  `yourlsiccopenidclient`, `yourlsiccwebmastersettings` — were held back at first
+  because merging them runs `wordpress-deploy.yml` / `yourls-deploy.yml`. Those
+  workflows only package a ZIP and attach it to the GitHub Release (no FTP, SSH or
+  REST call to a live site), so they were merged in one batch and each released a
+  patch with its ZIP attached.
 
 Repositories whose migration only touched `.github/**` were not released on merge
 (the caller ignores that path), and where a run did happen but the commits were
@@ -124,3 +127,13 @@ version — for example `safestorage`, `fireconverter`, `sync` and `.container`.
 - `grcnow` carried an open high severity Dependabot alert (`effect` 3.21.0,
   GHSA-7589-6fvf-x4pw); it is pinned through `pnpm.overrides` to 3.22.5 and the
   alert closed.
+- The release commit committed only the paths in the `assets` globs, and `*.php`
+  is root level: `wordpressiccsupercache` v3.4.3 shipped a tree whose
+  `includes/dropins/object-cache.php` still said 3.4.2, which failed the packaged
+  tree check. `**/*.php` is now in the shared `assets` list (1.1.6) and the
+  repository was re-synced with a `chore(version)` commit. This is the first
+  defect the version audit caught on its own, and it is why the check compares
+  the tagged tree instead of trusting the tag.
+- Final audit run with `VERSION_AUDIT_TOKEN` in place: **29/29 repositories in
+  sync, 0 warnings, 0 errors**, the three issues opened on the transitional
+  merges closed themselves, and the private repositories are covered.
