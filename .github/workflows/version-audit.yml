@@ -31,12 +31,19 @@ jobs:
 
       - name: 🔍 Audit every repository
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The runner token only reaches this repository. A token that can read
+          # every repository (and write issues) is needed to audit private ones;
+          # without it they are skipped with a warning instead of failing silently.
+          GH_TOKEN: ${{ secrets.VERSION_AUDIT_TOKEN || secrets.GITHUB_TOKEN }}
+          AUDIT_TOKEN_IS_SET: ${{ secrets.VERSION_AUDIT_TOKEN != '' }}
           STAMP: ${{ github.workspace }}/semantic-release/stamp-version.mjs
           OWNER: ivancarlosti
         run: |
           set -uo pipefail
           TITLE="chore(version): version markers drift from the last release tag"
+          if [ "${AUDIT_TOKEN_IS_SET}" != "true" ]; then
+            echo "::warning::VERSION_AUDIT_TOKEN is not set: private repositories cannot be cloned and are skipped. Add a token with contents:read and issues:write on every repository in the organization."
+          fi
           WORK_ROOT="${RUNNER_TEMP}/audit"
           rm -rf "${WORK_ROOT}"; mkdir -p "${WORK_ROOT}"
           DRIFT=0
@@ -48,7 +55,7 @@ jobs:
             [ -z "${REPO}" ] && continue
             WORK="${WORK_ROOT}/${REPO}"
             if ! git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${OWNER}/${REPO}.git" "${WORK}" 2>/dev/null; then
-              echo "::warning::could not clone ${OWNER}/${REPO}"
+              echo "::warning::could not clone ${OWNER}/${REPO} (private repositories need the VERSION_AUDIT_TOKEN secret)"
               continue
             fi
 

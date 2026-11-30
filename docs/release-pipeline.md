@@ -105,3 +105,26 @@ silently leaving a file behind. Add it to `semantic-release/stamp-version.mjs`
 Adding a new version marker to the organization means editing
 `semantic-release/stamp-version.mjs` (and `config.json` when the file must be
 committed) **here**, once.
+
+## Version audit
+
+`version-audit.yml` runs every Monday at 06:00 UTC (and on demand) and compares
+every active repository with its own newest tag:
+
+- `stamp-version.mjs --check <tag>` must agree with the tree — a hand edit to one
+  marker is reported before the next release hides it.
+- `.github/workflows/semantic-release.yml` must still call
+  `ivancarlosti/.github/.github/workflows/release.yml@main`. A repository that
+  re-introduces private release logic is reported too.
+
+Each drifting repository gets one issue titled
+`chore(version): version markers drift from the last release tag`, with the
+offending output and the exact command that fixes it; later runs comment on the
+same issue instead of opening another one, and the issue is closed automatically
+once the tree agrees again. The job exits non-zero when anything drifted, so a
+red run is the signal that somebody has to look.
+
+The audit needs to clone every repository, and the workflow token only reaches
+this one. Private repositories therefore require a `VERSION_AUDIT_TOKEN` secret
+(fine-grained PAT: `contents: read` + `issues: write` on all repositories); the
+job warns loudly when the secret is missing and skips them.
