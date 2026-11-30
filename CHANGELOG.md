@@ -1,0 +1,13 @@
+# [1.1.0](https://github.com/ivancarlosti/.github/compare/v1.0.49...v1.1.0) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ci:** skip wordpress-deploy dispatch when workflow does not exist ([cca7196](https://github.com/ivancarlosti/.github/commit/cca719639e35cb3240fa3de9b8dabf10fdfdc4a2))
+* **release:** pin the stable semantic-release toolchain ([459d344](https://github.com/ivancarlosti/.github/commit/459d3446326737ec7285f9aaf43c237c92409104))
+* **release:** resolve plugins from the checkout, not the global root ([0d1cf64](https://github.com/ivancarlosti/.github/commit/0d1cf646112b581e95db367566b241c0db2d880e))
+
+
+### Features
+
+* **release:** add the shared release pipeline ([b05ef6e](https://github.com/ivancarlosti/.github/commit/b05ef6e380e0fd344cf4f5cc898d504ceb89cb02))
