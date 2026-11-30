@@ -1,3 +1,10 @@
+## [1.1.6](https://github.com/ivancarlosti/.github/compare/v1.1.5...v1.1.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* **release:** commit version markers in subdirectories ([1e44c7d](https://github.com/ivancarlosti/.github/commit/1e44c7d71de57d840a7007ad0b6fc9bffd2ee30e))
+
 ## [1.1.5](https://github.com/ivancarlosti/.github/compare/v1.1.4...v1.1.5) (2026-11-30)
 
 ## [1.1.4](https://github.com/ivancarlosti/.github/compare/v1.1.3...v1.1.4) (2026-11-30)
