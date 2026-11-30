@@ -1,0 +1,93 @@
+# Release pipeline
+
+One pipeline for the whole organization. The logic lives in
+`.github/workflows/release.yml` and `semantic-release/` of this repository; every
+other repository keeps a ~30 line caller that only declares its triggers,
+permissions and `uses: ivancarlosti/.github/.github/workflows/release.yml@main`.
+
+## Why nothing is duplicated any more
+
+Before this pipeline, each repository carried its own copy of
+`.github/workflows/semantic-release.yml` (352 lines, mostly identical) and its own
+`npm install -g semantic-release@21 + plugins` line. Two consequences:
+
+- fixing the pipeline meant 29 pull requests, so in practice it was never fixed;
+- the version stamping rules were copied per repository **and** per execution
+  path (automatic release vs. manual `workflow_dispatch` vs. `build.yml`), which
+  is exactly how the version files drifted away from the tags.
+
+Now there is one caller file per repository, one plugin set, one stamping script
+and one set of rules.
+
+## What a release does
+
+1. `semantic-release` reads the conventional commits since the last tag from the
+   shared config (`semantic-release/config.json`) and computes the next version.
+2. `@semantic-release/exec` runs `semantic-release/stamp-version.mjs <version>`,
+   which updates **every** version marker in the tree (see below) and then
+   re-reads the files to prove the tree now agrees with the version.
+3. `@semantic-release/changelog` writes `CHANGELOG.md`.
+4. `@semantic-release/git` commits the stamped files as
+   `chore(release): bump version to X.Y.Z [skip ci]`.
+5. `@semantic-release/github` creates the tag and the GitHub Release.
+6. The job dispatches `build.yml` (and `wordpress-deploy.yml` /
+   `yourls-deploy.yml` when the repository has one) with that version.
+
+The manual path (`workflow_dispatch` with a `version` input) runs the same
+stamping script, so both paths write the same files in the same way.
+
+## The invariant
+
+> For every tag `vX.Y.Z`, the commit it points at contains `X.Y.Z` in every
+> version marker it ships.
+
+That is the whole point of the stamping step. It is enforced three times:
+
+- the script re-reads every file after writing and fails if the tree did not
+  converge (`--check` semantics);
+- the release job audits the tree against the newest tag **before** publishing
+  and refuses to release on top of an already drifted tree;
+- the weekly `🔍 Version Audit` workflow compares every repository with its own
+  newest tag and opens an issue when they disagree.
+
+## Version markers the script manages
+
+| File | Marker |
+| --- | --- |
+| `manifest.json` | `"version"` (Zendesk theme) |
+| `package.json` | `"version"` |
+| `package-lock.json` | `"version"` and `packages[""].version` |
+| `composer.json` | `"version"` (skipped when absent, which is the composer default) |
+| `readme.txt` | `Stable tag:` |
+| `*.php` | plugin header ` * Version:`, `const VERSION`, `define( '*_VERSION', ... )` |
+
+PHP scanning skips anything under `vendor/`, `node_modules/` or a `tests/`
+directory, and leaves template placeholders such as
+`{{ICC_GG_PAGE_CACHE_VERSION}}` untouched (the plugin renders those itself).
+
+`build/version.mjs`, used by the Zendesk theme, is delegated to when present: it
+refuses versions Zendesk Guide would reject and keeps the manifest, `package.json`
+and the lockfile in sync. The shared script calls it and then verifies the result.
+
+Any other root level `.json` with a top level `"version"`, or `.txt` with a
+`Stable tag:`, is treated as an **unmanaged** marker: the release fails instead of
+silently leaving a file behind. Add it to `semantic-release/stamp-version.mjs`
+(and to the `assets` list in `config.json`) when a new manifest appears.
+
+## Adopting the pipeline in a repository
+
+1. Replace `.github/workflows/semantic-release.yml` with the caller from
+   `.github/workflows/semantic-release.yml` of this repository, changing only the
+   `uses:` line to
+   `ivancarlosti/.github/.github/workflows/release.yml@main`.
+2. Delete `.releaserc` (and any `release.config.*`). The job fails on purpose when
+   one is present: it would be merged on top of the shared config and silently
+   resurrect private rules.
+3. Run the stamping script once against the newest tag so the tree matches it,
+   and commit the result as `chore(version): sync files with vX.Y.Z`.
+4. The default branch must be `main`, which is the only branch the shared config
+   releases. The job fails with an explicit message on any other name.
+
+Adding a new version marker to the organization means editing
+`semantic-release/stamp-version.mjs` (and `config.json` when the file must be
+committed) **here**, once.

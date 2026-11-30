@@ -1,0 +1,75 @@
+# Normalize the semantic-release pipeline across the organization
+
+Date: 2026-11-30
+Status: implemented in `ivancarlosti/.github`, being rolled out to the repositories
+
+## Context
+
+All 29 repositories carry their own copy of `.github/workflows/semantic-release.yml`
+(352 lines, mostly identical), their own `npm install -g semantic-release@21` line
+and their own `.releaserc` (or none at all). The version stamping rules were
+duplicated per repository *and* per execution path (automatic release, manual
+`workflow_dispatch`, `build.yml`), and those copies diverged:
+
+- `qrlight` shipped `4.0.1` while its `manifest.json`/`package.json` still said
+  `1.0.0`;
+- all six WordPress plugins shipped tags (e.g. `v2.2.0`, `v6.1.1`) while their
+  header, `VERSION` constant and `readme.txt` still said `1.0.0`/`3.1.5`;
+- `up` shipped `v10.9.0` with a `3.3.0` manifest;
+- the manual release path reimplemented the stamping with `sed` blocks that no
+  longer matched the files (the constant used double quotes, the workflow patched
+  single quotes), so manual releases could produce a tag whose tree disagreed with
+  it.
+
+Nobody could fix the pipeline without 29 pull requests, so it was not fixed.
+
+## Goal
+
+One pipeline, one place to change it, and a documented invariant that is checked
+instead of assumed:
+
+> For every tag `vX.Y.Z`, the tagged commit contains `X.Y.Z` in every version
+> marker it ships.
+
+Repositories keep only a caller workflow (triggers + permissions + `uses`).
+
+## Steps
+
+1. Add the shared pipeline to `ivancarlosti/.github`:
+   - `semantic-release/config.json` — plugin set, release rules, `assets`, and the
+     `prepare` command that calls the stamping script;
+   - `semantic-release/stamp-version.mjs` — the single implementation of version
+     stamping (JSON manifests, lockfile, `composer.json`, `readme.txt`, PHP
+     headers/constants/defines, `build/version.mjs` delegation), with `--check`,
+     fail-closed discovery of unmanaged markers, and a re-read that proves the
+     tree converged;
+   - `.github/workflows/release.yml` — reusable workflow (`workflow_call`) with the
+     automatic path, the manual path, the tag/release recovery, and the build and
+     deploy dispatch.
+2. Replace the caller workflow in every repository with the ~30 line version that
+   only calls `release.yml@main`; delete `.releaserc`.
+3. Delete a leftover `.releaserc`, and fail the job when one reappears (it would be
+   merged on top of the shared config).
+4. Fail the job when the default branch is not `main` (the only branch the shared
+   config releases) instead of silently rewriting the config.
+5. Audit the tree against the newest tag before publishing, and add the weekly
+   `🔍 Version Audit` workflow that compares every repository with its own tag and
+   opens an issue on drift.
+6. Sync each repository's version markers with its newest tag and commit that as
+   `chore(version): sync files with vX.Y.Z` (pipeline-only change, so it produces a
+   visible patch release that proves the new pipeline).
+7. Extend `build.yml` to stamp the packaged files (`L6`): reuse `stamp-version.mjs`
+   instead of the per-repository `sed` copies, so the artifact inside the zip
+   matches the tag it was built from.
+
+## Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| A merge triggers 29 releases at once | Rollout is one pull request per repository; the pipeline change itself is a `ci` commit, so each merge publishes one patch release and proves the pipeline in that repository |
+| WordPress plugins publish to production on merge | If a repository uses the pipeline for deploys, merging the migration pull request deploys; merge those in a maintenance window |
+| `stamp-version.mjs` writes something unexpected | Write mode is only used in a scratch copy beforehand; the script re-reads every file and fails when the tree did not converge |
+| A new manifest is silently left behind | Root level `.json` with a top level `version` or `.txt` with `Stable tag:` that the script does not manage fails the release |
+| semantic-release pushes the tag but dies before publishing the Release (transient GitHub 5xx on `refs/notes/*`) | Three attempts, then a recovery that creates the missing Release for the already-pushed tag; a mismatched tag/tree pair fails the pre-release audit |
+| Shared config becomes a single point of failure | The caller pins `@main`; `release.yml` fails loudly when the shared config cannot be checked out, and `--extends` keeps the shared config authoritative |
+| Node is EOL in CI | The reusable workflow pins Node 26 (semantic-release 26 requires >= 26.13) in one place |
