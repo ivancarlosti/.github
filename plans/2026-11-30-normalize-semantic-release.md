@@ -72,4 +72,38 @@ Repositories keep only a caller workflow (triggers + permissions + `uses`).
 | A new manifest is silently left behind | Root level `.json` with a top level `version` or `.txt` with `Stable tag:` that the script does not manage fails the release |
 | semantic-release pushes the tag but dies before publishing the Release (transient GitHub 5xx on `refs/notes/*`) | Three attempts, then a recovery that creates the missing Release for the already-pushed tag; a mismatched tag/tree pair fails the pre-release audit |
 | Shared config becomes a single point of failure | The caller pins `@main`; `release.yml` fails loudly when the shared config cannot be checked out, and `--extends` keeps the shared config authoritative |
-| Node is EOL in CI | The reusable workflow pins Node 26 (semantic-release 26 requires >= 26.13) in one place |
+| Node is EOL in CI | The reusable workflow pins Node 26 in one place, and the toolchain is pinned to the semantic-release 25 line: 26.x ships beta builds of the default analyzer and notes generator |
+
+## Rollout status (2026-11-30)
+
+One pull request per repository, all opened from `chore/normalize-release-pipeline`.
+
+- **23 merged**, including `ivancarlosti/.github` itself.
+- **6 open on purpose:** `wordpressiccllmfiles`, `wordpressiccopenidclient`,
+  `wordpressiccsupercache`, `wordpressmainwpasemanager`,
+  `yourlsiccopenidclient`, `yourlsiccwebmastersettings`. Merging them runs
+  `wordpress-deploy.yml` / `yourls-deploy.yml`, so they need a maintenance window.
+
+Repositories whose migration only touched `.github/**` were not released on merge
+(the caller ignores that path), and where a run did happen but the commits were
+`ci`/`chore` only, semantic-release correctly reported that there was no new
+version — for example `safestorage`, `fireconverter`, `sync` and `.container`.
+
+### Defects the first real runs found
+
+1. `semantic-release@26` depends on beta builds of `@semantic-release/core` and no
+   longer resolves the default analyzer/generator from a global install. The
+   toolchain is pinned to `25.x` and both plugins are installed explicitly (#5).
+2. semantic-release resolves plugins with `resolve-from(process.cwd())`, so the
+   checkout is the only place it looks. The job links the installed packages into
+   `<checkout>/node_modules` and runs the preflight from `process.cwd()`, instead
+   of trusting a global install (#6).
+
+### Proof
+
+- `.github` 1.1.0: tag, GitHub Release, release commit stamping `manifest.json`
+  and `CHANGELOG.md`, and a single `build.yml` dispatch.
+- `zendeskaarhus` 1.5.5 ran the build hook (`build/version.mjs verify-release`)
+  during the pre-release audit.
+- Every merged repository published exactly one patch or minor release, with no
+  duplicate dispatches and no open issues from the pipeline.
