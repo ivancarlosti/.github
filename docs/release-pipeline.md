@@ -36,6 +36,20 @@ and one set of rules.
 The manual path (`workflow_dispatch` with a `version` input) runs the same
 stamping script, so both paths write the same files in the same way.
 
+### Toolchain
+
+The job installs `semantic-release@25` and its six plugins globally and then
+links them into the checkout's `node_modules`, because semantic-release resolves
+plugins with `resolve-from(process.cwd())` — it looks **inside the checkout**, so a
+global install alone fails with `Cannot find module
+'@semantic-release/commit-analyzer'`, which is how the first runs of this pipeline
+failed. Linking avoids a local install, which would pull every repository's own
+dependency tree into the release job.
+
+The install step then resolves all six plugins from `process.cwd()` and fails
+before the release starts if any of them is missing, so a broken toolchain costs
+one clear error instead of three identical retries.
+
 ## The invariant
 
 > For every tag `vX.Y.Z`, the commit it points at contains `X.Y.Z` in every
