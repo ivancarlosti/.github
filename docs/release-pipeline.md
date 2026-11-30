@@ -127,4 +127,7 @@ red run is the signal that somebody has to look.
 The audit needs to clone every repository, and the workflow token only reaches
 this one. Private repositories therefore require a `VERSION_AUDIT_TOKEN` secret
 (fine-grained PAT: `contents: read` + `issues: write` on all repositories); the
-job warns loudly when the secret is missing and skips them.
+job warns loudly when the secret is missing and skips them. The same token is
+what lets the audit open and close issues in other repositories — without it the
+findings still appear in the run log as `error` annotations and the run still
+fails, so nothing is hidden, but the per-repository issue trail is lost.

@@ -81,17 +81,20 @@ jobs:
             fi
 
             EXISTING=$(gh issue list --repo "${OWNER}/${REPO}" --state open --search "version markers drift in:title" \
-              --json number --jq '.[0].number // empty')
+              --json number --jq '.[0].number // empty' 2>/dev/null || true)
             if [ -z "${FINDINGS}" ]; then
               echo "::notice::${OWNER}/${REPO}${TAG:+ @ ${TAG}}: in sync"
               if [ -n "${EXISTING}" ]; then
                 gh issue close "${EXISTING}" --repo "${OWNER}/${REPO}" \
-                  --comment "The version markers agree with the newest tag and the shared pipeline is in place. Closing."
+                  --comment "The version markers agree with the newest tag and the shared pipeline is in place. Closing." \
+                  || echo "::warning::could not close issue #${EXISTING} in ${OWNER}/${REPO}: the token needs issues:write there"
               fi
               continue
             fi
 
             DRIFT=$((DRIFT + 1))
+            echo "::error::${OWNER}/${REPO}${TAG:+ @ ${TAG}}: version markers or the release caller disagree"
+            printf '%s\n' "${FINDINGS}" | sed 's/^/          /'
             BODY="${RUNNER_TEMP}/${REPO}.md"
             {
               echo "Automated audit (${GITHUB_WORKFLOW}) found a mismatch between the version markers in \`${REPO}\` and its newest tag \`${TAG:-<none>}\`."
@@ -112,10 +115,12 @@ jobs:
             } > "${BODY}"
 
             if [ -n "${EXISTING}" ]; then
-              gh issue comment "${EXISTING}" --repo "${OWNER}/${REPO}" --body-file "${BODY}"
+              gh issue comment "${EXISTING}" --repo "${OWNER}/${REPO}" --body-file "${BODY}" \
+                || echo "::warning::could not comment on #${EXISTING} in ${OWNER}/${REPO}: the token needs issues:write there"
               echo "::warning::${OWNER}/${REPO}: drift reported on issue #${EXISTING}"
             else
-              gh issue create --repo "${OWNER}/${REPO}" --title "${TITLE}" --body-file "${BODY}"
+              gh issue create --repo "${OWNER}/${REPO}" --title "${TITLE}" --body-file "${BODY}" \
+                || echo "::warning::could not open an issue in ${OWNER}/${REPO}: the token needs issues:write there, the finding is in this log"
               echo "::warning::${OWNER}/${REPO}: drift reported"
             fi
           done < "${WORK_ROOT}/repos.txt"
