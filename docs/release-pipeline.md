@@ -81,10 +81,19 @@ Three rules keep that from happening:
   i.e. `git ls-remote --tags`), never from `git tag`/`git describe`. The Release is
   created before the dispatch and a failure there aborts the run.
 
-`build.yml` no longer checks out the tag with `actions/checkout`: the tag is
-fetched after the branch checkout, with 12 retries and a message that says to
-re-run the release instead of rebuilding a tag that does not exist. A build can
-therefore never report a missing tag as a packaging problem.
+The `build.yml` of this repository no longer checks out the tag with
+`actions/checkout`: the tag is fetched after the branch checkout, with 12 retries
+and a message that says to re-run the release instead of rebuilding a tag that does
+not exist. A build of the pipeline itself can therefore never report a missing tag
+as a packaging problem.
+
+`build.yml` is the one workflow that is **not** shared: 26 repositories keep their
+own copy (the packaging differences are theirs), and those copies still resolve the
+release with `ref: ${{ github.event.release.tag_name || inputs.version }}`. With
+the three rules above a release no longer dispatches a missing ref, so the copies
+are no longer on the failing path; hardening them (or centralizing the shared
+skeleton as a reusable workflow) is tracked in
+`plans/2026-11-30-centralize-build-workflow.md`.
 
 ## The invariant
 
