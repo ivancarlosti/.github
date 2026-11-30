@@ -244,8 +244,8 @@ jobs:
         uses: actions/setup-node@v7
         with:
           # CI tooling (semantic-release + its plugins), not the shipped runtime.
-          # semantic-release 26 requires Node >= 26.13, and Node 24 is out of
-          # support since 2026-10-20.
+          # semantic-release 25 supports Node >= 24.10; Node 24 left support on
+          # 2026-10-20, so the job runs the current LTS.
           node-version: '26'
 
       # The plugin set is part of the shared pipeline: a repository that pinned
@@ -253,12 +253,28 @@ jobs:
       - name: 📦 Install semantic-release + plugins
         if: inputs.version == ''
         run: |
+          # 26.x depends on beta builds of @semantic-release/core and no longer exposes
+          # the default analyzer/generator from the global root: the job died with
+          # "Cannot find module '@semantic-release/commit-analyzer'". 25.x is the current
+          # stable line and pins both as regular dependencies, so they are installed
+          # explicitly here as well — the resolution has to work from the global root.
           npm install -g \
-            semantic-release@^26 \
+            semantic-release@^25 \
+            @semantic-release/commit-analyzer@^13 \
+            @semantic-release/release-notes-generator@^14 \
             @semantic-release/exec@^7 \
             @semantic-release/git@^11 \
             @semantic-release/github@^12 \
             @semantic-release/changelog@^7
+
+          # Fail once, with a clear message, instead of three identical release attempts.
+          # semantic-release resolves plugins from the global root, not from the checkout.
+          global_root="$(npm root -g)"
+          for plugin in commit-analyzer release-notes-generator exec git github changelog; do
+            node -e "require.resolve('@semantic-release/${plugin}', { paths: ['${global_root}'] })" ||
+              { echo "::error::@semantic-release/${plugin} does not resolve from ${global_root}"; exit 1; }
+          done
+          echo "Release toolchain ready: $(semantic-release --version)"
 
       - name: 👤 Configure git identity
         if: inputs.version == ''
