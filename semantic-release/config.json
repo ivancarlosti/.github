@@ -68,6 +68,7 @@
           "composer.json",
           "readme.txt",
           "*.php",
+          "**/*.php",
           "CHANGELOG.md",
           "build/version.mjs"
         ],
