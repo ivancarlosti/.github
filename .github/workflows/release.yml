@@ -209,9 +209,21 @@ jobs:
             git tag -a "${TAG}" -m "Release ${TAG}"
             CREATED_TAG=1
           fi
-          git push origin "HEAD:${{ steps.branch.outputs.default_branch }}"
+          # A rejected push here leaves "no tag", which is the state this workflow
+          # exists to recover from, so retry before failing.
+          push_with_retry() {
+            for ATTEMPT in 1 2 3; do
+              if git push origin "$@"; then
+                return 0
+              fi
+              echo "::warning::git push $* failed (attempt ${ATTEMPT}/3); retrying."
+              sleep 10
+            done
+            return 1
+          }
+          push_with_retry "HEAD:${{ steps.branch.outputs.default_branch }}"
           if [ "${CREATED_TAG}" -eq 1 ]; then
-            git push origin "${TAG}"
+            push_with_retry "refs/tags/${TAG}"
           fi
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
@@ -232,6 +244,12 @@ jobs:
             echo "✅ GitHub Release ${TAG} created."
           fi
           echo "Dispatching build.yml for version ${TAG}"
+          # Same guarantee as the automatic path: never dispatch a build for a ref
+          # the remote does not serve.
+          if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} is missing on the remote even after the retries — not dispatching build.yml for a ref GitHub cannot serve."
+            exit 1
+          fi
           gh workflow run build.yml -f version="${TAG}"
           DEPLOY_WORKFLOW="${{ steps.deploy.outputs.deploy_workflow }}"
           if [ -n "${DEPLOY_WORKFLOW}" ]; then
@@ -379,7 +397,7 @@ jobs:
           # half published release behind. The steps below then read the tag,
           # dispatch build.yml and go green.
           if [ "${STATUS}" -ne 0 ]; then
-            git fetch --tags
+            git fetch --tags --force origin >/dev/null 2>&1 || true
             TAG=$(git describe --exact-match --tags HEAD 2>/dev/null || true)
             if [ -z "${TAG}" ]; then
               echo "::error::semantic-release failed and HEAD is not tagged — nothing to recover."
