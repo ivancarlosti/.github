@@ -61,11 +61,21 @@ jobs:
 
             FINDINGS=""
             # 1. The tree must agree with the newest tag.
-            TAG=$(git -C "${WORK}" describe --tags --abbrev=0 2>/dev/null || true)
+            # Tags can lag the release commit by a second or two, so a mismatch is
+            # re-checked once against freshly fetched tags before it is reported.
+            TAG=$(git -C "${WORK}" fetch --tags --quiet --force 2>/dev/null; git -C "${WORK}" describe --tags --abbrev=0 2>/dev/null || true)
             if [ -n "${TAG}" ]; then
               if ! OUTPUT=$(cd "${WORK}" && node "${STAMP}" --check "${TAG}" 2>&1); then
-                FINDINGS="${FINDINGS}
+                sleep 15
+                git -C "${WORK}" fetch --tags --quiet --force 2>/dev/null
+                RETRY_TAG=$(git -C "${WORK}" describe --tags --abbrev=0 2>/dev/null || true)
+                if [ -n "${RETRY_TAG}" ]; then
+                  TAG="${RETRY_TAG}"
+                fi
+                if ! OUTPUT=$(cd "${WORK}" && node "${STAMP}" --check "${TAG}" 2>&1); then
+                  FINDINGS="${FINDINGS}
           ${OUTPUT}"
+                fi
               fi
             fi
             # 2. The repository must still use the shared release pipeline.

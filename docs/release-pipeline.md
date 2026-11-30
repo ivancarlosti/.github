@@ -112,7 +112,9 @@ committed) **here**, once.
 every active repository with its own newest tag:
 
 - `stamp-version.mjs --check <tag>` must agree with the tree — a hand edit to one
-  marker is reported before the next release hides it.
+  marker is reported before the next release hides it. A mismatch is re-checked
+  once against freshly fetched tags, so a release that landed a moment earlier is
+  not mistaken for drift.
 - `.github/workflows/semantic-release.yml` must still call
   `ivancarlosti/.github/.github/workflows/release.yml@main`. A repository that
   re-introduces private release logic is reported too.
