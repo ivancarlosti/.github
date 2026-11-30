@@ -1,0 +1,120 @@
+# Version parity audit.
+#
+# The release pipeline stamps every version marker from one script, but a file can
+# still drift when someone edits it by hand: bump the header and forget the
+# constant, or ship a manifest the pipeline never learned about. This job compares
+# every repository against its own newest tag and opens an issue when they
+# disagree, so the drift is reported before the next release hides it.
+name: 🔍 Version Audit
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # every Monday at 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  audit:
+    name: 🔍 Audit version parity
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout the shared tooling
+        uses: actions/checkout@v7
+
+      - name: 🟢 Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: 🔍 Audit every repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STAMP: ${{ github.workspace }}/semantic-release/stamp-version.mjs
+          OWNER: ivancarlosti
+        run: |
+          set -uo pipefail
+          TITLE="chore(version): version markers drift from the last release tag"
+          WORK_ROOT="${RUNNER_TEMP}/audit"
+          rm -rf "${WORK_ROOT}"; mkdir -p "${WORK_ROOT}"
+          DRIFT=0
+
+          gh repo list "${OWNER}" --limit 300 --json name,isArchived \
+            --jq '.[] | select(.isArchived == false) | .name' | sort > "${WORK_ROOT}/repos.txt"
+
+          while read -r REPO; do
+            [ -z "${REPO}" ] && continue
+            WORK="${WORK_ROOT}/${REPO}"
+            if ! git clone --quiet "https://x-access-token:${GH_TOKEN}@github.com/${OWNER}/${REPO}.git" "${WORK}" 2>/dev/null; then
+              echo "::warning::could not clone ${OWNER}/${REPO}"
+              continue
+            fi
+
+            FINDINGS=""
+            # 1. The tree must agree with the newest tag.
+            TAG=$(git -C "${WORK}" describe --tags --abbrev=0 2>/dev/null || true)
+            if [ -n "${TAG}" ]; then
+              if ! OUTPUT=$(cd "${WORK}" && node "${STAMP}" --check "${TAG}" 2>&1); then
+                FINDINGS="${FINDINGS}
+          ${OUTPUT}"
+              fi
+            fi
+            # 2. The repository must still use the shared release pipeline.
+            if [ "${REPO}" != ".github" ]; then
+              CALLER="${WORK}/.github/workflows/semantic-release.yml"
+              if [ ! -f "${CALLER}" ]; then
+                FINDINGS="${FINDINGS}
+          .github/workflows/semantic-release.yml is missing: this repository no longer uses the shared release pipeline."
+              elif ! grep -q 'ivancarlosti/.github/.github/workflows/release.yml' "${CALLER}"; then
+                FINDINGS="${FINDINGS}
+          .github/workflows/semantic-release.yml does not call ivancarlosti/.github/.github/workflows/release.yml: the repository runs its own release logic again."
+              fi
+            fi
+
+            EXISTING=$(gh issue list --repo "${OWNER}/${REPO}" --state open --search "version markers drift in:title" \
+              --json number --jq '.[0].number // empty')
+            if [ -z "${FINDINGS}" ]; then
+              echo "::notice::${OWNER}/${REPO}${TAG:+ @ ${TAG}}: in sync"
+              if [ -n "${EXISTING}" ]; then
+                gh issue close "${EXISTING}" --repo "${OWNER}/${REPO}" \
+                  --comment "The version markers agree with the newest tag and the shared pipeline is in place. Closing."
+              fi
+              continue
+            fi
+
+            DRIFT=$((DRIFT + 1))
+            BODY="${RUNNER_TEMP}/${REPO}.md"
+            {
+              echo "Automated audit (${GITHUB_WORKFLOW}) found a mismatch between the version markers in \`${REPO}\` and its newest tag \`${TAG:-<none>}\`."
+              echo
+              echo '```'
+              echo "${FINDINGS}"
+              echo '```'
+              echo
+              echo "Fix it from the repository root, then commit the result:"
+              echo
+              echo '```bash'
+              echo "curl -fsSL https://raw.githubusercontent.com/${OWNER}/.github/main/semantic-release/stamp-version.mjs -o /tmp/stamp-version.mjs"
+              echo "node /tmp/stamp-version.mjs ${TAG#v}   # stamps every managed marker"
+              echo 'git commit -am "chore(version): sync files with '"${TAG}"'"'
+              echo '```'
+              echo
+              echo "Do not edit only one of the markers: the release pipeline owns all of them."
+            } > "${BODY}"
+
+            if [ -n "${EXISTING}" ]; then
+              gh issue comment "${EXISTING}" --repo "${OWNER}/${REPO}" --body-file "${BODY}"
+              echo "::warning::${OWNER}/${REPO}: drift reported on issue #${EXISTING}"
+            else
+              gh issue create --repo "${OWNER}/${REPO}" --title "${TITLE}" --body-file "${BODY}"
+              echo "::warning::${OWNER}/${REPO}: drift reported"
+            fi
+          done < "${WORK_ROOT}/repos.txt"
+
+          if [ "${DRIFT}" -gt 0 ]; then
+            echo "::error::${DRIFT} repository(ies) drifted from their release tag."
+            exit 1
+          fi
+          echo "All repositories agree with their newest release tag."
