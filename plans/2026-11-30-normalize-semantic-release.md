@@ -107,3 +107,20 @@ version — for example `safestorage`, `fireconverter`, `sync` and `.container`.
   during the pre-release audit.
 - Every merged repository published exactly one patch or minor release, with no
   duplicate dispatches and no open issues from the pipeline.
+
+### Follow-ups the validation surfaced
+
+- The version audit ran with the workflow token, which only reaches `.github`:
+  private repositories were skipped without a word and issues could not be opened
+  in any other repository. It now prefers a `VERSION_AUDIT_TOKEN` secret, warns
+  when the secret is absent, keeps the findings in the run log as `error`
+  annotations instead of dying on the first repository, and re-checks the markers
+  once so a tag that lands a second after its release commit is not reported as
+  drift. A manual run now reports the six un-migrated deploy repositories and
+  nothing else.
+- Four repositories (`.cf-parking-domain`, `dmarclyzer`, `moocker`, `qrlight`)
+  were missing part of the required `.dockerignore` policy (`docs`, `plans`,
+  `docker`, `.github`); follow-up pull requests normalized them.
+- `grcnow` carried an open high severity Dependabot alert (`effect` 3.21.0,
+  GHSA-7589-6fvf-x4pw); it is pinned through `pnpm.overrides` to 3.22.5 and the
+  alert closed.
