@@ -74,6 +74,7 @@ const mismatches = [];
 const problems = [];
 const unmanaged = [];
 const stamped = [];
+const verified = [];
 const inActions = process.env.GITHUB_ACTIONS === 'true';
 
 function annotate(level, message) {
@@ -130,6 +131,7 @@ function observe(rel, label, current) {
     return false;
   }
   if (current === requested) {
+    verified.push(`${rel}: ${label}`);
     return false;
   }
   mismatches.push(`${rel}: ${label} is "${current}", expected "${requested}"`);
@@ -441,10 +443,16 @@ function main() {
   }
 
   if (stamped.length > 0) {
-    say(`\n✅ ${stamped.length} file(s) stamped to ${requested}:`);
+    // In --check mode the entries come from the build hook verifying the packaged tree.
+    say(checkOnly
+      ? `\n✅ ${stamped.length} file(s) verified at ${requested}:`
+      : `\n✅ ${stamped.length} file(s) stamped to ${requested}:`);
     for (const entry of stamped) {
       say(`   - ${entry}`);
     }
+  } else if (verified.length > 0) {
+    // Converged tree (typically --check): nothing to write, but the markers were read.
+    say(`\n✅ ${verified.length} version marker(s) already agree with ${requested}`);
   } else if (!allowMissing) {
     const message = 'no version marker found: the release tag stays the only record of the version';
     say(`\n⚠️  ${message}`);

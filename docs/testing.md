@@ -68,9 +68,12 @@ git add -A && git -c user.email=dev@example.com -c user.name=dev commit -qm 'fea
 git tag v1.0.0 && git remote add origin /tmp/srtest-remote.git
 git push -q -u origin main --tags
 
-# Node 26 is required by semantic-release 26; on Node 24 install `semantic-release@^25`
+# semantic-release 25 is the stable line (Node >= 24.10); 26.x ships beta
+# analyzer/generator builds that do not resolve when installed globally
 npm install --no-save --no-package-lock \
-  semantic-release@^26 @semantic-release/exec@^7 @semantic-release/git@^11 \
+  semantic-release@^25 \
+  @semantic-release/commit-analyzer@^13 @semantic-release/release-notes-generator@^14 \
+  @semantic-release/exec@^7 @semantic-release/git@^11 \
   @semantic-release/github@^12 @semantic-release/changelog@^7
 
 printf '\n// fix\n' >> plugin.php
