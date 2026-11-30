@@ -1,3 +1,10 @@
+## [1.1.9](https://github.com/ivancarlosti/.github/compare/v1.1.8...v1.1.9) (2026-11-30)
+
+
+### Bug Fixes
+
+* **release:** retry the manual release pushes and verify the tag first ([94225f4](https://github.com/ivancarlosti/.github/commit/94225f425032bb93dffb63a49f148b1676771fca))
+
 ## [1.1.8](https://github.com/ivancarlosti/.github/compare/v1.1.7...v1.1.8) (2026-11-30)
 
 
